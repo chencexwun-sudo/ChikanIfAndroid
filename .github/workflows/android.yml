@@ -29,7 +29,7 @@ jobs:
       - name: Download Android project archive from release
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_TAG: ${{ github.event.release.tag_name || inputs.source_tag || 'source' }}
+          SOURCE_TAG: ${{ github.event.release.tag_name || inputs.source_tag || 'android-source-1' }}
           SOURCE_ASSET: ${{ inputs.source_asset || 'ShoudouIfAndroid_Project.zip' }}
         run: |
           mkdir -p source/project
@@ -72,6 +72,63 @@ jobs:
           fi
           echo "Found Android project: $PROJECT_DIR"
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Patch local-file AJAX for Android WebView
+        working-directory: ${{ steps.project.outputs.dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          INDEX="$(find app/src/main -type f -path '*/assets/game/index.html' -print -quit)"
+          if [[ -z "$INDEX" ]]; then
+            echo "::error::Could not find app/src/main/assets/game/index.html"
+            exit 1
+          fi
+          python3 - "$INDEX" <<'PY'
+          from pathlib import Path
+          import sys
+
+          path = Path(sys.argv[1])
+          html = path.read_text(encoding="utf-8")
+          anchor = '<script type="text/javascript" src="./tyrano/libs.js" ></script>'
+          if "SHOUDOU_FILE_AJAX_FIX" not in html:
+              if anchor not in html:
+                  raise SystemExit("Could not find TyranoScript libs.js insertion point")
+              fix = r'''
+          <!-- SHOUDOU_FILE_AJAX_FIX: Android WebView reports HTTP status 0 for local file:// XHR. -->
+          <script type="text/javascript">
+          (function () {
+            if (!window.XMLHttpRequest || !window.$) return;
+            $.loadText = function (filePath, callback) {
+              var xhr = new XMLHttpRequest();
+              var url = filePath + (filePath.indexOf("?") >= 0 ? "&" : "?") + "android_cache_bust=" + Date.now();
+              xhr.open("GET", url, true);
+              xhr.overrideMimeType("text/plain; charset=UTF-8");
+              xhr.onreadystatechange = function () {
+                if (xhr.readyState !== 4) return;
+                if ((xhr.status >= 200 && xhr.status < 300) || (xhr.status === 0 && xhr.responseText != null)) {
+                  callback(xhr.responseText || "");
+                } else {
+                  console.error("Tyrano local asset load failed:", filePath, "status:", xhr.status);
+                  callback("");
+                }
+              };
+              xhr.onerror = function () {
+                console.error("Tyrano local asset XHR error:", filePath);
+                callback("");
+              };
+              try { xhr.send(null); }
+              catch (error) {
+                console.error("Tyrano local asset XHR exception:", filePath, error);
+                callback("");
+              }
+            };
+          })();
+          </script>
+          '''
+              html = html.replace(anchor, anchor + "\n" + fix)
+              path.write_text(html, encoding="utf-8")
+          print("Patched:", path)
+          PY
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
