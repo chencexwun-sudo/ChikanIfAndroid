@@ -1,0 +1,71 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_tag:
+        description: "GitHub Release tag containing the Android project ZIP"
+        required: true
+        default: "source"
+      source_asset:
+        description: "Exact ZIP asset filename"
+        required: true
+        default: "ChikanIfAndroid_Project.zip"
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android project archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_TAG: ${{ inputs.source_tag || github.event.release.tag_name || 'source' }}
+          SOURCE_ASSET: ${{ inputs.source_asset || 'ChikanIfAndroid_Project.zip' }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/source-archive"
+          gh release download "$SOURCE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "$SOURCE_ASSET" \
+            --dir "${RUNNER_TEMP}/source-archive"
+          unzip -q "${RUNNER_TEMP}/source-archive/$SOURCE_ASSET" -d "${RUNNER_TEMP}/project"
+
+      - name: Locate Android project
+        id: project
+        run: |
+          SETTINGS_FILE="$(find "${RUNNER_TEMP}/project" -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "Could not find settings.gradle in the uploaded archive." >&2
+            exit 1
+          fi
+          echo "dir=$(dirname "$SETTINGS_FILE")" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.2.1"
+
+      - name: Build debug APK
+        working-directory: ${{ steps.project.outputs.dir }}
+        run: gradle --no-daemon assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChikanIfAndroid-debug-apk
+          path: ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
