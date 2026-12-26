@@ -10,14 +10,14 @@ on:
       source_tag:
         description: GitHub Release tag containing the Android project archive
         required: true
-        default: source
+        default: android-source-1
       source_asset:
         description: Exact Android project ZIP asset filename in that release
         required: true
         default: ShoudouIfAndroid_Project.zip
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -144,6 +144,16 @@ jobs:
       - name: Build debug APK
         working-directory: ${{ steps.project.outputs.dir }}
         run: gradle --no-daemon :app:assembleDebug --stacktrace
+
+      - name: Publish APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-source-1
+          files: ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/*.apk
+          overwrite_files: true
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
